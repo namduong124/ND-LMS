@@ -29,7 +29,6 @@ if (!isEmailConfigured && env.nodeEnv === 'production') {
 let cachedBrevoSender: string | undefined;
 
 const getBrevoSender = async (): Promise<string> => {
-  if (cachedBrevoSender) return cachedBrevoSender;
   try {
     const res = await fetch('https://api.brevo.com/v3/senders', {
       headers: {
@@ -39,16 +38,23 @@ const getBrevoSender = async (): Promise<string> => {
     });
     if (res.ok) {
       const data = (await res.json()) as { senders?: Array<{ email: string; active: boolean }> };
-      const activeSender = data.senders?.find((s) => s.active);
-      if (activeSender?.email) {
-        cachedBrevoSender = activeSender.email;
-        return activeSender.email;
+      const senders = data.senders || [];
+      const targetSender = env.emailFrom || 'namduongfw001@gmail.com';
+      const matched = senders.find((s) => s.email.toLowerCase() === targetSender.toLowerCase() && s.active);
+      if (matched) {
+        cachedBrevoSender = matched.email;
+        return matched.email;
+      }
+
+      const anyActive = senders.find((s) => s.active);
+      if (anyActive) {
+        return anyActive.email;
       }
     }
   } catch (err) {
     console.warn('Could not auto-fetch Brevo sender:', err);
   }
-  return env.emailFrom || 'namduongn306@gmail.com';
+  return cachedBrevoSender || env.emailFrom || 'namduongfw001@gmail.com';
 };
 
 const sendViaBrevo = async (to: string, subject: string, html: string) => {
