@@ -165,14 +165,22 @@ describe('Epic 5: Grading, Feedback & Class Gradebook Matrix', () => {
 
     const st1Data = teacherGbRes.body.data.students.find((s: any) => s.studentId === student1._id.toString());
     expect(st1Data.gpa).toBe(8.5); // (9 + 8) / 2 = 8.5
+    expect(st1Data.weightedGpa).toBe(8.4); // (9*20 + 8*30) / 50 = 8.4
+    expect(st1Data.categoryAverages.REGULAR).toBe(9);
+    expect(st1Data.categoryAverages.MIDTERM).toBe(8);
     expect(st1Data.letterGrade).toContain('Giỏi');
 
     const st2Data = teacherGbRes.body.data.students.find((s: any) => s.studentId === student2._id.toString());
     expect(st2Data.gpa).toBe(3.5); // (7 + 0 for unsubmitted) / 2 = 3.5
+    expect(st2Data.weightedGpa).toBe(2.8); // (7*20 + 0*30) / 50 = 2.8
     expect(st2Data.letterGrade).toContain('Chưa đạt');
+
+    expect(teacherGbRes.body.data.gradeWeights).toEqual({ REGULAR: 20, MIDTERM: 30, FINAL: 50, OTHER: 0 });
+    expect(teacherGbRes.body.data.classStats.activeWeightPercent).toBe(50);
 
     // Overall class GPA: (8.5 + 3.5) / 2 = 6.0
     expect(teacherGbRes.body.data.classStats.classOverallGpa).toBe(6.0);
+    expect(teacherGbRes.body.data.classStats.classWeightedGpa).toBe(5.6);
 
     // B. Student views gradebook: only sees their own row for privacy, but sees class averages
     const studentGbRes = await api()
@@ -205,6 +213,87 @@ describe('Epic 5: Grading, Feedback & Class Gradebook Matrix', () => {
     expect(teacherExportRes.headers['content-type']).toContain('text/csv');
     expect(teacherExportRes.text).toContain('Họ và tên');
     expect(teacherExportRes.text).toContain('Học viên Một');
+    expect(teacherExportRes.text).toContain('Tổng kết Trọng số (GPA)');
     expect(teacherExportRes.text).toContain('ĐIỂM TRUNG BÌNH CẢ LỚP');
+  });
+
+  it('LMS-40 (E4-S4): calculates weighted GPA (20%/30%/50%) across scales and enforces weight configuration rules', async () => {
+    const teacher = await createUser({ email: 'teacher-w@test.com', role: 'teacher' });
+    const otherTeacher = await createUser({ email: 'other-w@test.com', role: 'teacher' });
+    const student = await createUser({ email: 'student-w@test.com', role: 'student' });
+
+    const teacherAuth = bearerFor(teacher);
+    const studentAuth = bearerFor(student);
+
+    const course = await CourseModel.create({ code: 'ALG301', name: 'Cấu trúc Dữ liệu', credits: 4 });
+    const cls = await ClassModel.create({
+      code: 'ALG301-01',
+      name: 'Lớp ALG301 Chuẩn',
+      courseId: course._id,
+      teacherId: teacher._id,
+      startDate: new Date('2026-09-01'),
+      endDate: new Date('2026-12-30')
+    });
+    await EnrollmentModel.create({ classId: cls._id, studentId: student._id, status: 'ENROLLED' });
+
+    const deadline = new Date(Date.now() + 7 * 24 * 3600 * 1000);
+    const [lab1, lab2, mid, fin] = await AssignmentModel.create([
+      { title: 'Lab 1', classId: cls._id, teacherId: teacher._id, deadlineAt: deadline, maxScore: 10, category: 'REGULAR' },
+      { title: 'Lab 2', classId: cls._id, teacherId: teacher._id, deadlineAt: deadline, maxScore: 10, category: 'REGULAR' },
+      { title: 'Giữa kỳ', classId: cls._id, teacherId: teacher._id, deadlineAt: deadline, maxScore: 10, category: 'MIDTERM' },
+      { title: 'Cuối khóa', classId: cls._id, teacherId: teacher._id, deadlineAt: deadline, maxScore: 100, category: 'FINAL' }
+    ]);
+
+    // REGULAR avg = (10 + 10)/2 = 10; MIDTERM = 5; FINAL = 80/100 => 8.0 on 10-point scale
+    await SubmissionModel.create([
+      { assignmentId: lab1._id, studentId: student._id, classId: cls._id, status: 'GRADED', score: 10 },
+      { assignmentId: lab2._id, studentId: student._id, classId: cls._id, status: 'GRADED', score: 10 },
+      { assignmentId: mid._id, studentId: student._id, classId: cls._id, status: 'GRADED', score: 5 },
+      { assignmentId: fin._id, studentId: student._id, classId: cls._id, status: 'GRADED', score: 80 }
+    ]);
+
+    // Default weights 20/30/50 => 10*0.2 + 5*0.3 + 8*0.5 = 2.0 + 1.5 + 4.0 = 7.5
+    const gbDefault = await api().get(`/api/classes/${cls._id}/gradebook`).set('Authorization', teacherAuth);
+    expect(gbDefault.status).toBe(200);
+    expect(gbDefault.body.data.classStats.activeWeightPercent).toBe(100);
+    expect(gbDefault.body.data.students[0].categoryAverages).toEqual({
+      REGULAR: 10,
+      MIDTERM: 5,
+      FINAL: 8,
+      OTHER: null
+    });
+    expect(gbDefault.body.data.students[0].weightedGpa).toBe(7.5);
+
+    // Permissions & Validation checks on PATCH /grade-weights
+    const studentTry = await api()
+      .patch(`/api/classes/${cls._id}/grade-weights`)
+      .set('Authorization', studentAuth)
+      .send({ REGULAR: 10, MIDTERM: 30, FINAL: 60, OTHER: 0 });
+    expect(studentTry.status).toBe(403);
+
+    const otherTeacherTry = await api()
+      .patch(`/api/classes/${cls._id}/grade-weights`)
+      .set('Authorization', bearerFor(otherTeacher))
+      .send({ REGULAR: 10, MIDTERM: 30, FINAL: 60, OTHER: 0 });
+    expect(otherTeacherTry.status).toBe(403);
+
+    const invalidSum = await api()
+      .patch(`/api/classes/${cls._id}/grade-weights`)
+      .set('Authorization', teacherAuth)
+      .send({ REGULAR: 40, MIDTERM: 40, FINAL: 40, OTHER: 0 });
+    expect(invalidSum.status).toBe(400);
+
+    // Teacher sets 10% Regular / 30% Midterm / 60% Final => 10*0.1 + 5*0.3 + 8*0.6 = 1.0 + 1.5 + 4.8 = 7.3
+    const validUpdate = await api()
+      .patch(`/api/classes/${cls._id}/grade-weights`)
+      .set('Authorization', teacherAuth)
+      .send({ REGULAR: 10, MIDTERM: 30, FINAL: 60, OTHER: 0 });
+    expect(validUpdate.status).toBe(200);
+    expect(validUpdate.body.gradeWeights).toEqual({ REGULAR: 10, MIDTERM: 30, FINAL: 60, OTHER: 0 });
+
+    const gbCustom = await api().get(`/api/classes/${cls._id}/gradebook`).set('Authorization', studentAuth);
+    expect(gbCustom.status).toBe(200);
+    expect(gbCustom.body.data.students[0].weightedGpa).toBe(7.3);
+    expect(gbCustom.body.data.students[0].weightedLetterGrade).toContain('Khá');
   });
 });

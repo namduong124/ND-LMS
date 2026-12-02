@@ -27,12 +27,14 @@ import {
 import { assignmentsApi } from '../api/assignments.api';
 import { CountdownTimer } from './CountdownTimer';
 import { CreateAssignmentDialog } from './CreateAssignmentDialog';
+import { GradeWeightsDialog } from './GradeWeightsDialog';
 import { StudentSubmissionDialog } from './StudentSubmissionDialog';
 import { TeacherGradingDialog } from './TeacherGradingDialog';
-import type { Assignment } from '../types/assignment.types';
+import { DEFAULT_GRADE_WEIGHTS, type Assignment, type GradeWeights } from '../types/assignment.types';
 
 interface AssignmentsTabContentProps {
   classId: string;
+  gradeWeights?: GradeWeights;
   isTeacher: boolean;
   isAdmin: boolean;
   isStudent: boolean;
@@ -41,6 +43,7 @@ interface AssignmentsTabContentProps {
 
 export const AssignmentsTabContent = ({
   classId,
+  gradeWeights = DEFAULT_GRADE_WEIGHTS,
   isTeacher,
   isAdmin
 }: AssignmentsTabContentProps) => {
@@ -173,8 +176,9 @@ export const AssignmentsTabContent = ({
         </div>
 
         {canManage && (
-          <div className="shrink-0">
-            <CreateAssignmentDialog classId={classId} />
+          <div className="shrink-0 flex items-center gap-2 flex-wrap">
+            <GradeWeightsDialog classId={classId} currentWeights={gradeWeights} />
+            <CreateAssignmentDialog classId={classId} gradeWeights={gradeWeights} />
           </div>
         )}
       </div>
@@ -191,7 +195,7 @@ export const AssignmentsTabContent = ({
           </p>
           {canManage && (
             <div className="pt-2">
-              <CreateAssignmentDialog classId={classId} />
+              <CreateAssignmentDialog classId={classId} gradeWeights={gradeWeights} />
             </div>
           )}
         </div>
@@ -211,25 +215,25 @@ export const AssignmentsTabContent = ({
                 {/* Header row: Status badges & action menu */}
                 <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-border/60">
                   <div className="flex items-center gap-2 flex-wrap">
-                    {/* Category Badge */}
+                    {/* Category Badge with Weightage */}
                     {assignment.category === 'MIDTERM' && (
                       <span className="px-2.5 py-0.5 rounded-full text-xs font-semibold bg-amber-500/10 text-amber-600 dark:text-amber-400 border border-amber-500/20">
-                        Giữa kỳ
+                        Giữa kỳ ({gradeWeights.MIDTERM}%)
                       </span>
                     )}
                     {assignment.category === 'FINAL' && (
                       <span className="px-2.5 py-0.5 rounded-full text-xs font-semibold bg-purple-500/10 text-purple-600 dark:text-purple-400 border border-purple-500/20">
-                        Cuối kỳ / Đồ án
+                        Cuối khóa / Đồ án ({gradeWeights.FINAL}%)
                       </span>
                     )}
                     {assignment.category === 'OTHER' && (
                       <span className="px-2.5 py-0.5 rounded-full text-xs font-semibold bg-blue-500/10 text-blue-600 dark:text-blue-400 border border-blue-500/20">
-                        Thực hành
+                        Thực hành ({gradeWeights.OTHER}%)
                       </span>
                     )}
                     {(!assignment.category || assignment.category === 'REGULAR') && (
                       <span className="px-2.5 py-0.5 rounded-full text-xs font-semibold bg-primary/10 text-primary border border-primary/20">
-                        Bài tập thường
+                        Thường xuyên ({gradeWeights.REGULAR}%)
                       </span>
                     )}
 
@@ -273,6 +277,7 @@ export const AssignmentsTabContent = ({
                         <DropdownMenuContent align="end" className="text-xs">
                           <CreateAssignmentDialog
                             classId={classId}
+                            gradeWeights={gradeWeights}
                             assignment={assignment}
                             trigger={
                               <div className="relative flex cursor-pointer select-none items-center rounded-sm px-2 py-1.5 text-xs outline-none transition-colors hover:bg-muted focus:bg-muted">

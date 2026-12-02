@@ -487,6 +487,7 @@ export const ClassDetailPage = () => {
       {activeTab === 'assignments' && (
         <AssignmentsTabContent
           classId={cls._id}
+          gradeWeights={cls.gradeWeights}
           isTeacher={isTeacher}
           isAdmin={isAdmin}
           isStudent={isEnrolledStudent}

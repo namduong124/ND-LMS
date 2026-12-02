@@ -1,7 +1,12 @@
 import { Request, Response } from 'express';
 import * as classService from '../services/class.service';
 import * as enrollmentService from '../services/enrollment.service';
-import { CreateClassInput, ListClassesQuery, UpdateClassInput } from '../validators/class.validator';
+import {
+  CreateClassInput,
+  GradeWeightsInput,
+  ListClassesQuery,
+  UpdateClassInput
+} from '../validators/class.validator';
 import { EnrollStudentInput } from '../validators/enrollment.validator';
 
 const actorOf = (req: Request) => ({
@@ -62,4 +67,13 @@ export const getMyEnrolledClasses = async (req: Request, res: Response) => {
 export const getMyTeachingClasses = async (req: Request, res: Response) => {
   const classes = await enrollmentService.getMyTeachingClasses(req.user!.sub);
   res.json(classes);
+};
+
+export const updateClassGradeWeights = async (req: Request, res: Response) => {
+  const updated = await classService.updateClassGradeWeights(
+    req.params.id as string,
+    req.body as GradeWeightsInput,
+    actorOf(req)
+  );
+  res.json(updated);
 };

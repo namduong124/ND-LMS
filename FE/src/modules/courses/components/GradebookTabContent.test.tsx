@@ -1,7 +1,9 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { render, screen } from '@testing-library/react';
+import { render, screen, waitFor } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { assignmentsApi } from '../api/assignments.api';
+import { coursesApi } from '../api/courses.api';
 import { GradebookTabContent } from './GradebookTabContent';
 import type { ClassGradebookData } from '../types/assignment.types';
 
@@ -10,6 +12,12 @@ vi.mock('../api/assignments.api', () => ({
     getClassGradebook: vi.fn(),
     gradeSubmission: vi.fn(),
     exportClassGradebookCsv: vi.fn()
+  }
+}));
+
+vi.mock('../api/courses.api', () => ({
+  coursesApi: {
+    updateClassGradeWeights: vi.fn()
   }
 }));
 
@@ -187,5 +195,52 @@ describe('GradebookTabContent (Epic 5: Bảng điểm & Ma trận GPA)', () => {
 
     // 3. Verify student does not see Export CSV button
     expect(screen.queryByText('Xuất file Excel / CSV')).not.toBeInTheDocument();
+  });
+
+  it('LMS-40 (E4-S4): displays category weightage breakdown and allows teacher to save custom weights', async () => {
+    const user = userEvent.setup();
+    const weightedData: ClassGradebookData = {
+      ...mockGradebookData,
+      gradeWeights: { REGULAR: 20, MIDTERM: 30, FINAL: 50, OTHER: 0 },
+      students: [
+        {
+          ...mockGradebookData.students[0],
+          weightedGpa: 8.7,
+          finalGpa: 8.7,
+          categoryAverages: { REGULAR: 9.5, MIDTERM: 8.0, FINAL: 8.8, OTHER: null },
+          weightedLetterGrade: 'A (Giỏi)'
+        }
+      ],
+      classStats: {
+        totalStudents: 2,
+        totalAssignments: 2,
+        classOverallGpa: 8.75,
+        classWeightedGpa: 8.7,
+        activeWeightPercent: 100
+      }
+    };
+
+    vi.mocked(assignmentsApi.getClassGradebook).mockResolvedValue(weightedData);
+    vi.mocked(coursesApi.updateClassGradeWeights).mockResolvedValue({} as never);
+
+    renderComponent({ isTeacher: true, currentUserRole: 'teacher' });
+
+    expect(await screen.findByText('Trọng số tính điểm:')).toBeInTheDocument();
+    expect(screen.getAllByText('8.7').length).toBeGreaterThanOrEqual(1);
+
+    await user.click(screen.getByRole('button', { name: /Cấu hình trọng số/i }));
+    expect(await screen.findByText(/Cấu hình Trọng số Điểm/i)).toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: '30 / 30 / 40' }));
+    await user.click(screen.getByRole('button', { name: /Lưu cấu hình trọng số/i }));
+
+    await waitFor(() => {
+      expect(coursesApi.updateClassGradeWeights).toHaveBeenCalledWith('class-1', {
+        REGULAR: 30,
+        MIDTERM: 30,
+        FINAL: 40,
+        OTHER: 0
+      });
+    });
   });
 });

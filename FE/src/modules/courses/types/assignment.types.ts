@@ -49,6 +49,20 @@ export interface AssignmentTeacher {
 
 export type AssignmentCategory = 'REGULAR' | 'MIDTERM' | 'FINAL' | 'OTHER';
 
+export interface GradeWeights {
+  REGULAR: number;
+  MIDTERM: number;
+  FINAL: number;
+  OTHER: number;
+}
+
+export const DEFAULT_GRADE_WEIGHTS: GradeWeights = {
+  REGULAR: 20,
+  MIDTERM: 30,
+  FINAL: 50,
+  OTHER: 0
+};
+
 export interface Assignment {
   _id: string;
   classId: string;
@@ -115,11 +129,14 @@ export interface GradebookStudent {
   email: string;
   avatarUrl?: string;
   grades: StudentGradeItem[];
+  categoryAverages?: Record<AssignmentCategory, number | null>;
   gradedCount: number;
   submittedCount: number;
   gpa: number | null;
+  weightedGpa?: number | null;
   finalGpa: number | null;
   letterGrade: string;
+  weightedLetterGrade?: string;
 }
 
 export interface GradebookAssignment {
@@ -142,11 +159,15 @@ export interface ClassGradebookData {
     room?: string;
     totalEnrolled: number;
   };
+  gradeWeights?: GradeWeights;
   assignments: GradebookAssignment[];
   students: GradebookStudent[];
   classStats: {
     totalStudents: number;
     totalAssignments: number;
     classOverallGpa: number | null;
+    classWeightedGpa?: number | null;
+    activeWeightPercent?: number;
+    categoryCounts?: Record<AssignmentCategory, number>;
   };
 }

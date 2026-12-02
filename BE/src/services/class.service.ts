@@ -1,12 +1,13 @@
 import type { QueryFilter } from 'mongoose';
-import { ClassDocument, ClassModel } from '../models/class.model';
+import { ClassDocument, ClassModel, normalizeGradeWeights } from '../models/class.model';
 import { CourseModel } from '../models/course.model';
 import { EnrollmentModel } from '../models/enrollment.model';
 import { UserModel } from '../models/user.model';
-import { badRequest, conflict, notFound } from '../utils/app-error';
+import { badRequest, conflict, forbidden, notFound } from '../utils/app-error';
 import { paginate } from '../utils/pagination';
-import { CreateClassInput, ListClassesQuery, UpdateClassInput } from '../validators/class.validator';
+import { CreateClassInput, GradeWeightsInput, ListClassesQuery, UpdateClassInput } from '../validators/class.validator';
 import { closeEndedClasses } from './deadline-scheduler.service';
+import { emitToAll } from './socket.service';
 
 const escapeRegex = (value: string) => value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
@@ -43,6 +44,7 @@ export const listClasses = async ({ q, courseId, teacherId, departmentId, status
     const doc = item.toJSON();
     return {
       ...doc,
+      gradeWeights: normalizeGradeWeights(doc.gradeWeights),
       enrolledCount: countMap.get(String(item._id)) || 0
     };
   });
@@ -67,6 +69,7 @@ export const getClass = async (id: string) => {
   const result = classDoc.toJSON();
   return {
     ...result,
+    gradeWeights: normalizeGradeWeights(result.gradeWeights),
     enrolledCount
   };
 };
@@ -132,4 +135,28 @@ export const deleteClass = async (id: string) => {
   const classDoc = await ClassModel.findByIdAndDelete(id);
   if (!classDoc) throw notFound('Lớp học không tồn tại');
   await EnrollmentModel.deleteMany({ classId: id });
+};
+
+/**
+ * Configures grading category weights (e.g. 20% Regular, 30% Midterm, 50% Final) for a class (Jira LMS-40 / E4-S4).
+ */
+export const updateClassGradeWeights = async (
+  classId: string,
+  weights: GradeWeightsInput,
+  actor: { id: string; role?: string }
+) => {
+  const classDoc = await ClassModel.findById(classId);
+  if (!classDoc) throw notFound('Lớp học không tồn tại');
+
+  const isTeacherOfClass = String(classDoc.teacherId) === actor.id;
+  if (actor.role !== 'admin' && !isTeacherOfClass) {
+    throw forbidden('Chỉ giảng viên phụ trách lớp hoặc quản trị viên mới được cấu hình trọng số điểm');
+  }
+
+  classDoc.gradeWeights = normalizeGradeWeights(weights);
+  await classDoc.save();
+
+  emitToAll('class:weights-updated', { classId });
+
+  return getClass(classId);
 };

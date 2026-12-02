@@ -1,11 +1,31 @@
 import { Types } from 'mongoose';
-import { AssignmentModel } from '../models/assignment.model';
-import { ClassModel } from '../models/class.model';
+import {
+  ASSIGNMENT_CATEGORIES,
+  AssignmentCategory,
+  AssignmentModel
+} from '../models/assignment.model';
+import { ClassModel, IGradeWeights, normalizeGradeWeights } from '../models/class.model';
 import { EnrollmentModel } from '../models/enrollment.model';
 import { SubmissionDocument, SubmissionModel } from '../models/submission.model';
 import { createNotification } from './notification.service';
 import { badRequest, forbidden, notFound } from '../utils/app-error';
 import { CreateSubmissionInput, GradeSubmissionInput } from '../validators/submission.validator';
+
+const CATEGORY_LABELS: Record<AssignmentCategory, string> = {
+  REGULAR: 'Thường xuyên',
+  MIDTERM: 'Giữa kỳ',
+  FINAL: 'Cuối khóa',
+  OTHER: 'Khác'
+};
+
+const classifyLetterGrade = (gpa: number | null): string => {
+  if (gpa === null) return 'Chưa xếp loại';
+  if (gpa >= 9.0) return 'A+ (Xuất sắc)';
+  if (gpa >= 8.0) return 'A (Giỏi)';
+  if (gpa >= 6.5) return 'B (Khá)';
+  if (gpa >= 5.0) return 'C (Trung bình)';
+  return 'F (Chưa đạt)';
+};
 
 interface AuthUserContext {
   _id: string;
@@ -201,6 +221,25 @@ export const submissionService = {
       SubmissionModel.find({ classId }).lean()
     ]);
 
+    const gradeWeights: IGradeWeights = normalizeGradeWeights(targetClass.gradeWeights);
+
+    // Count assignments per category and calculate active weight percentage
+    const categoryCounts: Record<AssignmentCategory, number> = {
+      REGULAR: 0,
+      MIDTERM: 0,
+      FINAL: 0,
+      OTHER: 0
+    };
+    for (const a of assignments) {
+      const cat = (a.category || 'REGULAR') as AssignmentCategory;
+      if (cat in categoryCounts) categoryCounts[cat]++;
+    }
+
+    const activeWeightPercent = ASSIGNMENT_CATEGORIES.reduce(
+      (sum, cat) => (categoryCounts[cat] > 0 && gradeWeights[cat] > 0 ? sum + gradeWeights[cat] : sum),
+      0
+    );
+
     // Map `studentId_assignmentId` -> submission
     const subMap = new Map<string, (typeof submissions)[0]>();
     for (const sub of submissions) {
@@ -213,18 +252,24 @@ export const submissionService = {
         if (!student) return null;
         const sId = String(student._id);
 
-        let sumScore = 0;
+        let sumNormalized = 0;
         let gradedCount = 0;
         let submittedCount = 0;
+        const catSum: Record<AssignmentCategory, number> = { REGULAR: 0, MIDTERM: 0, FINAL: 0, OTHER: 0 };
 
         const grades = assignments.map((a) => {
           const aId = String(a._id);
+          const cat = (a.category || 'REGULAR') as AssignmentCategory;
+          const maxScore = a.maxScore > 0 ? a.maxScore : 10;
           const sub = subMap.get(`${sId}_${aId}`);
+
           if (sub) {
             submittedCount++;
             if (sub.status === 'GRADED' && typeof sub.score === 'number') {
               gradedCount++;
-              sumScore += sub.score;
+              const normalized = (sub.score / maxScore) * 10;
+              sumNormalized += normalized;
+              catSum[cat] += normalized;
             }
             return {
               assignmentId: aId,
@@ -245,20 +290,34 @@ export const submissionService = {
           };
         });
 
-        // Sum across all assignments in the class, defaulting unsubmitted to 0
+        const categoryAverages: Record<AssignmentCategory, number | null> = {
+          REGULAR: categoryCounts.REGULAR > 0 ? Number((catSum.REGULAR / categoryCounts.REGULAR).toFixed(2)) : null,
+          MIDTERM: categoryCounts.MIDTERM > 0 ? Number((catSum.MIDTERM / categoryCounts.MIDTERM).toFixed(2)) : null,
+          FINAL: categoryCounts.FINAL > 0 ? Number((catSum.FINAL / categoryCounts.FINAL).toFixed(2)) : null,
+          OTHER: categoryCounts.OTHER > 0 ? Number((catSum.OTHER / categoryCounts.OTHER).toFixed(2)) : null
+        };
+
+        // Unweighted arithmetic mean across all assignments (unsubmitted = 0)
         const totalAssignments = assignments.length;
         const gpa =
-          totalAssignments > 0 ? Number((sumScore / totalAssignments).toFixed(2)) : null;
-        const finalGpa = gpa;
+          totalAssignments > 0 ? Number((sumNormalized / totalAssignments).toFixed(2)) : null;
 
-        let letterGrade = 'Chưa xếp loại';
-        if (gpa !== null) {
-          if (gpa >= 9.0) letterGrade = 'A+ (Xuất sắc)';
-          else if (gpa >= 8.0) letterGrade = 'A (Giỏi)';
-          else if (gpa >= 6.5) letterGrade = 'B (Khá)';
-          else if (gpa >= 5.0) letterGrade = 'C (Trung bình)';
-          else letterGrade = 'F (Chưa đạt)';
+        // Weighted final GPA across active weighted categories (E4-S4 / LMS-40)
+        let weightedGpa: number | null = gpa;
+        if (totalAssignments > 0 && activeWeightPercent > 0) {
+          let weightedNumerator = 0;
+          for (const cat of ASSIGNMENT_CATEGORIES) {
+            const avg = categoryAverages[cat];
+            if (avg !== null && gradeWeights[cat] > 0) {
+              weightedNumerator += avg * gradeWeights[cat];
+            }
+          }
+          weightedGpa = Number((weightedNumerator / activeWeightPercent).toFixed(2));
         }
+
+        const finalGpa = weightedGpa;
+        const letterGrade = classifyLetterGrade(weightedGpa);
+        const weightedLetterGrade = letterGrade;
 
         return {
           studentId: sId,
@@ -266,11 +325,14 @@ export const submissionService = {
           email: student.email,
           avatarUrl: student.avatarUrl || '',
           grades,
+          categoryAverages,
           gradedCount,
           submittedCount,
           gpa,
+          weightedGpa,
           finalGpa,
-          letterGrade
+          letterGrade,
+          weightedLetterGrade
         };
       })
       .filter((s): s is NonNullable<typeof s> => Boolean(s));
@@ -302,7 +364,7 @@ export const submissionService = {
       return {
         assignmentId: aId,
         title: a.title,
-        category: a.category || 'REGULAR',
+        category: (a.category || 'REGULAR') as AssignmentCategory,
         maxScore: a.maxScore,
         deadlineAt: a.deadlineAt,
         status: a.status,
@@ -312,11 +374,19 @@ export const submissionService = {
       };
     });
 
-    // Overall class GPA
+    // Overall class GPA (both unweighted and weighted)
     const validGpas = students.map((s) => s.gpa).filter((g): g is number => g !== null);
     const classOverallGpa =
       validGpas.length > 0
         ? Number((validGpas.reduce((a, b) => a + b, 0) / validGpas.length).toFixed(2))
+        : null;
+
+    const validWeightedGpas = students
+      .map((s) => s.weightedGpa)
+      .filter((g): g is number => g !== null);
+    const classWeightedGpa =
+      validWeightedGpas.length > 0
+        ? Number((validWeightedGpas.reduce((a, b) => a + b, 0) / validWeightedGpas.length).toFixed(2))
         : null;
 
     // Role-based visibility:
@@ -334,30 +404,40 @@ export const submissionService = {
         room: targetClass.room,
         totalEnrolled: students.length
       },
+      gradeWeights,
       assignments: assignmentStats,
       students: returnedStudents,
       classStats: {
         totalStudents: students.length,
         totalAssignments: assignments.length,
-        classOverallGpa
+        classOverallGpa,
+        classWeightedGpa,
+        activeWeightPercent,
+        categoryCounts
       }
     };
   },
 
   /**
-   * Epic 5: Export Gradebook CSV (UTF-8 BOM for Excel)
+   * Epic 5 & E4-S4 (LMS-40): Export Gradebook CSV with weighted category columns (UTF-8 BOM for Excel)
    */
   exportGradebookCsv: async (classId: string, currentUser: AuthUserContext) => {
     const gradebookData = await submissionService.getGradebook(classId, currentUser);
-    const { class: cls, assignments, students, classStats } = gradebookData;
+    const { class: cls, gradeWeights, assignments, students, classStats } = gradebookData;
+
+    const activeExportCategories = ASSIGNMENT_CATEGORIES.filter(
+      (cat) => gradeWeights[cat] > 0 || (classStats.categoryCounts[cat] ?? 0) > 0
+    );
 
     // Header row
     const headers = [
       'STT',
       'Mã SV / Email',
       'Họ và tên',
-      ...assignments.map((a) => `${a.title} (${a.category === 'MIDTERM' ? 'Giữa kỳ' : a.category === 'FINAL' ? 'Cuối kỳ' : 'Bài tập'})`),
-      'Điểm TB (GPA)',
+      ...assignments.map((a) => `${a.title} (${CATEGORY_LABELS[a.category]} - ${gradeWeights[a.category]}%)`),
+      ...activeExportCategories.map((cat) => `TB ${CATEGORY_LABELS[cat]} (${gradeWeights[cat]}%)`),
+      'Điểm TB Cộng',
+      'Tổng kết Trọng số (GPA)',
       'Xếp loại'
     ];
 
@@ -378,24 +458,40 @@ export const submissionService = {
         return gr && typeof gr.score === 'number' ? gr.score : 0;
       });
 
+      const categoryCols = activeExportCategories.map((cat) => {
+        const val = s.categoryAverages?.[cat];
+        return val !== null && val !== undefined ? val : '—';
+      });
+
       const row = [
         idx + 1,
         s.email,
         s.displayName,
         ...studentGrades,
+        ...categoryCols,
         s.gpa !== null ? s.gpa : 'N/A',
+        s.weightedGpa !== null ? s.weightedGpa : 'N/A',
         s.letterGrade
       ];
       rows.push(row.map(escapeCsv).join(','));
     });
 
     // Summary row
+    const categoryClassAvgs = activeExportCategories.map((cat) => {
+      const vals = students
+        .map((s) => s.categoryAverages?.[cat])
+        .filter((v): v is number => typeof v === 'number');
+      return vals.length > 0 ? Number((vals.reduce((a, b) => a + b, 0) / vals.length).toFixed(2)) : '—';
+    });
+
     const summaryRow = [
       '',
       'ĐIỂM TRUNG BÌNH CẢ LỚP',
       `Sĩ số: ${students.length}`,
       ...assignments.map((a) => (a.averageScore !== null ? a.averageScore : 'N/A')),
+      ...categoryClassAvgs,
       classStats.classOverallGpa !== null ? classStats.classOverallGpa : 'N/A',
+      classStats.classWeightedGpa !== null ? classStats.classWeightedGpa : 'N/A',
       ''
     ];
     rows.push(summaryRow.map(escapeCsv).join(','));

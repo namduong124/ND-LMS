@@ -26,11 +26,14 @@ import {
 import { Label } from '@/shared/components/ui/label';
 import { Textarea } from '@/shared/components/ui/textarea';
 import { assignmentsApi } from '../api/assignments.api';
-import type {
-  ClassGradebookData,
-  GradebookAssignment,
-  GradebookStudent,
-  StudentGradeItem
+import { GradeWeightsDialog } from './GradeWeightsDialog';
+import {
+  DEFAULT_GRADE_WEIGHTS,
+  type AssignmentCategory,
+  type ClassGradebookData,
+  type GradebookAssignment,
+  type GradebookStudent,
+  type StudentGradeItem
 } from '../types/assignment.types';
 
 interface GradebookTabContentProps {
@@ -150,7 +153,12 @@ export const GradebookTabContent = ({
     );
   }
 
-  const { assignments, students, classStats } = gradebook;
+  const { assignments, students, classStats, gradeWeights: rawWeights } = gradebook;
+  const gradeWeights = rawWeights || DEFAULT_GRADE_WEIGHTS;
+  const displayClassGpa = classStats.classWeightedGpa ?? classStats.classOverallGpa;
+  const activeWeightCategories: AssignmentCategory[] = (['REGULAR', 'MIDTERM', 'FINAL', 'OTHER'] as const).filter(
+    (cat) => gradeWeights[cat] > 0 || (classStats.categoryCounts?.[cat] ?? 0) > 0
+  );
 
   // Filter assignments by category
   const filteredAssignments = assignments.filter((a) => {
@@ -245,9 +253,9 @@ export const GradebookTabContent = ({
             <TrendingUp className="size-4 text-emerald-500" />
           </div>
           <p className="text-xl font-extrabold text-emerald-500 font-mono">
-            {classStats.classOverallGpa !== null ? `${classStats.classOverallGpa} / 10` : '—'}
+            {displayClassGpa !== null ? `${displayClassGpa} / 10` : '—'}
           </p>
-          <span className="text-[10px] text-muted-foreground">Thang điểm 10</span>
+          <span className="text-[10px] text-muted-foreground">Tính theo trọng số</span>
         </div>
 
         <div className="p-4 rounded-xl bg-card border border-border space-y-1">
@@ -256,16 +264,50 @@ export const GradebookTabContent = ({
             <GraduationCap className="size-4 text-primary" />
           </div>
           <p className="text-base font-bold text-foreground">
-            {classStats.classOverallGpa !== null
-              ? classStats.classOverallGpa >= 8.0
+            {displayClassGpa !== null
+              ? displayClassGpa >= 8.0
                 ? 'Khá - Giỏi'
-                : classStats.classOverallGpa >= 6.5
+                : displayClassGpa >= 6.5
                 ? 'Trung bình khá'
                 : 'Cần cố gắng'
               : 'Chưa tổng kết'}
           </p>
           <span className="text-[10px] text-muted-foreground">Chuẩn đánh giá học vụ</span>
         </div>
+      </div>
+
+      {/* Category Weightage Distribution Bar (E4-S4 / LMS-40) */}
+      <div className="p-3.5 rounded-xl bg-card border border-border flex flex-col md:flex-row md:items-center justify-between gap-3">
+        <div className="flex items-center gap-2 flex-wrap text-xs">
+          <span className="font-semibold text-foreground mr-1">Trọng số tính điểm:</span>
+          <span className="px-2.5 py-0.5 rounded-full bg-primary/10 text-primary border border-primary/20 font-semibold text-[11px]">
+            Thường xuyên: <strong className="font-mono">{gradeWeights.REGULAR}%</strong>
+          </span>
+          <span className="px-2.5 py-0.5 rounded-full bg-amber-500/10 text-amber-600 dark:text-amber-400 border border-amber-500/20 font-semibold text-[11px]">
+            Giữa kỳ: <strong className="font-mono">{gradeWeights.MIDTERM}%</strong>
+          </span>
+          <span className="px-2.5 py-0.5 rounded-full bg-purple-500/10 text-purple-600 dark:text-purple-400 border border-purple-500/20 font-semibold text-[11px]">
+            Cuối khóa: <strong className="font-mono">{gradeWeights.FINAL}%</strong>
+          </span>
+          {gradeWeights.OTHER > 0 && (
+            <span className="px-2.5 py-0.5 rounded-full bg-blue-500/10 text-blue-600 dark:text-blue-400 border border-blue-500/20 font-semibold text-[11px]">
+              Thực hành/Khác: <strong className="font-mono">{gradeWeights.OTHER}%</strong>
+            </span>
+          )}
+          {classStats.activeWeightPercent !== undefined &&
+            classStats.activeWeightPercent > 0 &&
+            classStats.activeWeightPercent < 100 && (
+              <span className="text-[11px] text-muted-foreground italic">
+                (Đang tính trên {classStats.activeWeightPercent}% nhóm đã giao bài)
+              </span>
+            )}
+        </div>
+
+        {canManage && (
+          <div className="shrink-0">
+            <GradeWeightsDialog classId={classId} currentWeights={gradeWeights} />
+          </div>
+        )}
       </div>
 
       {/* Toolbar: Search, Filters & Export */}
@@ -324,7 +366,7 @@ export const GradebookTabContent = ({
                 <div className="flex items-center gap-2">
                   <h3 className="text-base font-bold text-foreground">{students[0].displayName}</h3>
                   <span className="text-[11px] px-2 py-0.5 rounded-full font-semibold bg-primary/20 text-primary border border-primary/30">
-                    {students[0].letterGrade}
+                    {students[0].weightedLetterGrade || students[0].letterGrade}
                   </span>
                 </div>
                 <p className="text-xs text-muted-foreground">{students[0].email}</p>
@@ -335,18 +377,46 @@ export const GradebookTabContent = ({
               <div className="text-right">
                 <span className="text-[10px] text-muted-foreground uppercase tracking-wider font-semibold">Điểm TB của bạn (GPA)</span>
                 <p className="text-2xl font-black text-primary font-mono">
-                  {students[0].gpa !== null ? students[0].gpa : '—'}
+                  {(students[0].weightedGpa ?? students[0].finalGpa ?? students[0].gpa) !== null
+                    ? (students[0].weightedGpa ?? students[0].finalGpa ?? students[0].gpa)
+                    : '—'}
                   <span className="text-xs text-muted-foreground font-normal"> / 10</span>
                 </p>
               </div>
               <div className="text-right border-l border-border pl-6">
                 <span className="text-[10px] text-muted-foreground uppercase tracking-wider font-semibold">TB Toàn lớp</span>
                 <p className="text-xl font-bold text-muted-foreground font-mono">
-                  {classStats.classOverallGpa !== null ? classStats.classOverallGpa : '—'}
+                  {displayClassGpa !== null ? displayClassGpa : '—'}
                 </p>
               </div>
             </div>
           </div>
+
+          {/* Student Category Breakdown Cards (E4-S4) */}
+          {students[0].categoryAverages && (
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+              {activeWeightCategories.map((cat) => {
+                const labelMap: Record<AssignmentCategory, string> = {
+                  REGULAR: 'Thường xuyên',
+                  MIDTERM: 'Giữa kỳ',
+                  FINAL: 'Cuối khóa',
+                  OTHER: 'Thực hành/Khác'
+                };
+                const catAvg = students[0].categoryAverages?.[cat];
+                return (
+                  <div key={cat} className="p-3 rounded-xl bg-card border border-border flex items-center justify-between">
+                    <div>
+                      <p className="text-[11px] font-semibold text-foreground">{labelMap[cat]}</p>
+                      <span className="text-[10px] text-muted-foreground font-mono">Trọng số {gradeWeights[cat]}%</span>
+                    </div>
+                    <span className="text-base font-extrabold font-mono text-primary">
+                      {catAvg !== null && catAvg !== undefined ? catAvg : '—'}
+                    </span>
+                  </div>
+                );
+              })}
+            </div>
+          )}
 
           {/* Detailed Student Grades Table */}
           <div className="rounded-xl border border-border bg-card overflow-hidden">
@@ -428,8 +498,11 @@ export const GradebookTabContent = ({
                   {filteredAssignments.map((a) => (
                     <th key={a.assignmentId} className="p-3 min-w-[150px] max-w-[200px] border-r border-border/60 text-center">
                       <div className="space-y-1">
-                        <div className="flex items-center justify-center gap-1">
+                        <div className="flex items-center justify-center gap-1 flex-wrap">
                           {getCategoryLabel(a.category)}
+                          <span className="text-[10px] text-primary font-mono font-semibold">
+                            {gradeWeights[a.category] ?? 0}%
+                          </span>
                           <span className="text-[10px] text-muted-foreground font-mono">/{a.maxScore}đ</span>
                         </div>
                         <p className="truncate font-semibold text-foreground" title={a.title}>
@@ -518,11 +591,23 @@ export const GradebookTabContent = ({
 
                       {/* Summary Columns */}
                       <td className="p-3 text-center font-mono font-black text-sm text-primary bg-primary/5 border-l border-border">
-                        {s.gpa !== null ? s.gpa : '—'}
+                        <div>
+                          {(s.weightedGpa ?? s.finalGpa ?? s.gpa) !== null
+                            ? (s.weightedGpa ?? s.finalGpa ?? s.gpa)
+                            : '—'}
+                        </div>
+                        {s.gpa !== null &&
+                          s.weightedGpa !== null &&
+                          s.weightedGpa !== undefined &&
+                          s.gpa !== s.weightedGpa && (
+                            <span className="text-[10px] font-normal text-muted-foreground block">
+                              TB cộng: {s.gpa}
+                            </span>
+                          )}
                       </td>
                       <td className="p-3 text-center">
                         <span className="text-[11px] px-2 py-0.5 rounded-full font-semibold bg-muted text-foreground border border-border/60">
-                          {s.letterGrade}
+                          {s.weightedLetterGrade || s.letterGrade}
                         </span>
                       </td>
                     </tr>
@@ -550,7 +635,7 @@ export const GradebookTabContent = ({
                   ))}
 
                   <td className="p-3.5 text-center font-mono font-black text-sm text-emerald-500 bg-emerald-500/10 border-l border-border">
-                    {classStats.classOverallGpa !== null ? classStats.classOverallGpa : '—'}
+                    {displayClassGpa !== null ? displayClassGpa : '—'}
                   </td>
                   <td className="p-3.5 text-center text-muted-foreground text-[11px]">
                     Sĩ số: {students.length}

@@ -17,10 +17,17 @@ import { Input } from '@/shared/components/ui/input';
 import { Label } from '@/shared/components/ui/label';
 import { Textarea } from '@/shared/components/ui/textarea';
 import { assignmentsApi } from '../api/assignments.api';
-import type { Assignment, AssignmentAttachment, AssignmentCategory } from '../types/assignment.types';
+import {
+  DEFAULT_GRADE_WEIGHTS,
+  type Assignment,
+  type AssignmentAttachment,
+  type AssignmentCategory,
+  type GradeWeights
+} from '../types/assignment.types';
 
 interface CreateAssignmentDialogProps {
   classId: string;
+  gradeWeights?: GradeWeights;
   assignment?: Assignment; // If provided, edit mode
   trigger?: React.ReactNode;
   onSuccess?: () => void;
@@ -36,6 +43,7 @@ interface FormValues {
 
 export const CreateAssignmentDialog = ({
   classId,
+  gradeWeights = DEFAULT_GRADE_WEIGHTS,
   assignment,
   trigger,
   onSuccess
@@ -119,6 +127,7 @@ export const CreateAssignmentDialog = ({
     onSuccess: () => {
       toast.success(isEdit ? 'Cập nhật bài tập thành công!' : 'Đã giao bài tập mới thành công!');
       queryClient.invalidateQueries({ queryKey: ['class-assignments', classId] });
+      queryClient.invalidateQueries({ queryKey: ['class-gradebook', classId] });
       setOpen(false);
       reset();
       setAttachments([]);
@@ -238,12 +247,12 @@ export const CreateAssignmentDialog = ({
                 className="w-full text-xs h-9 rounded-md border border-input bg-background px-3 py-1 text-foreground shadow-xs focus:outline-hidden focus:ring-1 focus:ring-ring"
                 {...register('category')}
               >
-                <option value="REGULAR">Bài tập thường</option>
-                <option value="MIDTERM">Giữa kỳ</option>
-                <option value="FINAL">Cuối kỳ / Đồ án</option>
-                <option value="OTHER">Thực hành / Khác</option>
+                <option value="REGULAR">Thường xuyên ({gradeWeights.REGULAR}%)</option>
+                <option value="MIDTERM">Giữa kỳ ({gradeWeights.MIDTERM}%)</option>
+                <option value="FINAL">Cuối khóa / Đồ án ({gradeWeights.FINAL}%)</option>
+                <option value="OTHER">Thực hành / Khác ({gradeWeights.OTHER}%)</option>
               </select>
-              <p className="text-[10px] text-muted-foreground">Phân loại hiển thị ở bảng điểm.</p>
+              <p className="text-[10px] text-muted-foreground">Trọng số tính vào GPA tổng kết.</p>
             </div>
 
             <div className="space-y-1.5">

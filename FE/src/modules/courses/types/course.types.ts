@@ -1,4 +1,5 @@
 import type { Department } from './department.types';
+import type { GradeWeights } from './assignment.types';
 
 export type CourseStatus = 'ACTIVE' | 'ARCHIVED';
 export type ClassStatus = 'OPEN' | 'IN_PROGRESS' | 'COMPLETED' | 'CLOSED' | 'CANCELLED';
@@ -55,6 +56,7 @@ export interface ClassItem {
   endDate: string;
   maxStudents: number;
   status: ClassStatus;
+  gradeWeights?: GradeWeights;
   enrolledCount?: number;
   createdAt: string;
   updatedAt: string;

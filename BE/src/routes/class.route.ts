@@ -9,13 +9,19 @@ import {
   getMyTeachingClasses,
   listClasses,
   unenroll,
-  updateClass
+  updateClass,
+  updateClassGradeWeights
 } from '../controllers/class.controller';
 import { exportClassGradebook, getClassGradebook } from '../controllers/submission.controller';
 import { authGuard } from '../middlewares/auth.middleware';
 import { requireRole } from '../middlewares/role.middleware';
 import { validate } from '../middlewares/validate.middleware';
-import { createClassSchema, listClassesQuerySchema, updateClassSchema } from '../validators/class.validator';
+import {
+  createClassSchema,
+  gradeWeightsSchema,
+  listClassesQuerySchema,
+  updateClassSchema
+} from '../validators/class.validator';
 import { idParamsSchema } from '../validators/common.validator';
 import { enrollStudentSchema } from '../validators/enrollment.validator';
 
@@ -34,8 +40,14 @@ classRouter.get('/:id', validate({ params: idParamsSchema }), getClass);
 // Members list (Teacher of class, Enrolled Student, or Admin) - Jira LMS-14 AC
 classRouter.get('/:id/members', validate({ params: idParamsSchema }), getClassMembers);
 
-// Epic 5: Class Gradebook Matrix & CSV Export
+// Epic 5 & E4-S4 (LMS-40): Class Gradebook Matrix, Weightage Config & CSV Export
 classRouter.get('/:id/gradebook', validate({ params: idParamsSchema }), getClassGradebook);
+classRouter.patch(
+  '/:id/grade-weights',
+  requireRole('teacher', 'admin'),
+  validate({ params: idParamsSchema, body: gradeWeightsSchema }),
+  updateClassGradeWeights
+);
 classRouter.get(
   '/:id/gradebook/export',
   requireRole('teacher', 'admin'),

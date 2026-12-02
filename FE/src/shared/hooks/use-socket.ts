@@ -99,6 +99,13 @@ export const useSocket = () => {
       void queryClient.invalidateQueries({ queryKey: ['notifications'] });
     });
 
+    // 7. Class Grade Weights Updated (E4-S4 Realtime Sync)
+    socket.on('class:weights-updated', () => {
+      void queryClient.invalidateQueries({ queryKey: ['class-gradebook'] });
+      void queryClient.invalidateQueries({ queryKey: ['class-detail'] });
+      void queryClient.invalidateQueries({ queryKey: ['class-assignments'] });
+    });
+
     return () => {
       socket.disconnect();
       socketRef.current = null;

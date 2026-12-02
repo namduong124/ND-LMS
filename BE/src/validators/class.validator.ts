@@ -3,6 +3,20 @@ import { CLASS_STATUSES } from '../models/class.model';
 import { paginationQuerySchema, sortSchema } from '../utils/pagination';
 import { objectIdSchema } from './common.validator';
 
+export const gradeWeightsSchema = z
+  .object({
+    REGULAR: z.coerce.number().min(0, 'Trọng số không được âm').max(100, 'Trọng số tối đa 100%'),
+    MIDTERM: z.coerce.number().min(0, 'Trọng số không được âm').max(100, 'Trọng số tối đa 100%'),
+    FINAL: z.coerce.number().min(0, 'Trọng số không được âm').max(100, 'Trọng số tối đa 100%'),
+    OTHER: z.coerce.number().min(0, 'Trọng số không được âm').max(100, 'Trọng số tối đa 100%').default(0)
+  })
+  .refine(
+    (w) => Math.abs(w.REGULAR + w.MIDTERM + w.FINAL + w.OTHER - 100) < 0.001,
+    {
+      message: 'Tổng trọng số các nhóm bài tập phải bằng đúng 100%'
+    }
+  );
+
 export const createClassSchema = z
   .object({
     code: z
@@ -19,7 +33,8 @@ export const createClassSchema = z
     startDate: z.coerce.date(),
     endDate: z.coerce.date(),
     maxStudents: z.coerce.number().int().min(1, 'At least 1 student').max(200).default(30),
-    status: z.enum(CLASS_STATUSES).default('OPEN')
+    status: z.enum(CLASS_STATUSES).default('OPEN'),
+    gradeWeights: gradeWeightsSchema.optional()
   })
   .refine((data) => data.endDate > data.startDate, {
     message: 'Ngày kết thúc phải sau ngày bắt đầu',
@@ -37,7 +52,8 @@ export const updateClassSchema = z
     startDate: z.coerce.date(),
     endDate: z.coerce.date(),
     maxStudents: z.coerce.number().int().min(1).max(200),
-    status: z.enum(CLASS_STATUSES)
+    status: z.enum(CLASS_STATUSES),
+    gradeWeights: gradeWeightsSchema
   })
   .partial()
   .refine((val) => Object.keys(val).length > 0, 'Send at least one field to update')
@@ -63,6 +79,7 @@ export const listClassesQuerySchema = paginationQuerySchema.extend({
   status: z.enum(CLASS_STATUSES).optional()
 });
 
+export type GradeWeightsInput = z.infer<typeof gradeWeightsSchema>;
 export type CreateClassInput = z.infer<typeof createClassSchema>;
 export type UpdateClassInput = z.infer<typeof updateClassSchema>;
 export type ListClassesQuery = z.infer<typeof listClassesQuerySchema>;

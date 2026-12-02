@@ -10,6 +10,7 @@ import type {
   CourseListParams,
   EnrolledClassRecord
 } from '../types/course.types';
+import type { GradeWeights } from '../types/assignment.types';
 
 const cleanParams = (params: object) =>
   Object.fromEntries(
@@ -33,6 +34,8 @@ export const coursesApi = {
   createClass: (input: ClassInput) => http.post<ClassItem>('/classes', input).then((r) => r.data),
   updateClass: (id: string, input: Partial<ClassInput>) =>
     http.patch<ClassItem>(`/classes/${id}`, input).then((r) => r.data),
+  updateClassGradeWeights: (id: string, weights: GradeWeights) =>
+    http.patch<ClassItem>(`/classes/${id}/grade-weights`, weights).then((r) => r.data),
   deleteClass: (id: string) => http.delete(`/classes/${id}`).then(() => undefined),
 
   // Members & Enrollments
